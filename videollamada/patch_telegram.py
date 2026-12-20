@@ -107,10 +107,24 @@ patch(CALL,
                         } else {
                             timestamp = CFAbsoluteTimeGetCurrent()
                             self.activeTimestamp = timestamp
-                            PiconVideoSource.shared.callDidConnect(hangUp: { [weak self] in
+                            PiconVideoSource.shared.callDidConnect(capturer: self.videoCapturer, hangUp: { [weak self] in
                                 let _ = self?.hangUp().start()
                             })
                         }
+''')
+
+# Respaldo: cada vez que la pantalla de la llamada pasa a "activa" tambien arranca el video
+patch(CALL,
+      '''            if let presentationState {
+                self.statePromise.set(presentationState)
+''',
+      '''            if let presentationState {
+                if case .active = presentationState.state {
+                    PiconVideoSource.shared.callDidConnect(capturer: self.videoCapturer, hangUp: { [weak self] in
+                        let _ = self?.hangUp().start()
+                    })
+                }
+                self.statePromise.set(presentationState)
 ''')
 
 # Con el video no hay camara que voltear

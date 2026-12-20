@@ -1,5 +1,11 @@
 # CHANGELOG - Picon para iPhone
 
+## v0.3.1 - 2026-12-20
+- Arreglo: el video se quedaba en el primer cuadro (pausado) en la llamada. Ahora cada capturador tiene su
+  propio lector y arranca con el capturador que usa la llamada, al conectar y tambien cuando la pantalla de la
+  llamada pasa a "activa" (respaldo).
+- El audio del video reemplaza el microfono solo desde que arranca el video.
+
 ## v0.3.0 - 2026-12-20
 - Audio del video en la llamada (`PiconAudioPlayer`): se decodifica a 48 kHz y va en lugar del microfono
   (enganche en `WrappedAudioDeviceModuleIOS::RecordedDataIsAvailable` de TgVoipWebrtc). No suena por la bocina.

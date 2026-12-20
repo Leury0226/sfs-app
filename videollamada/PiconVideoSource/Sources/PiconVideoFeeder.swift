@@ -24,6 +24,7 @@ final class PiconVideoFeeder {
     private let playSignal = DispatchSemaphore(value: 0)
     private weak var capturer: OngoingCallVideoCapturer?
     private var isStopped = false
+    private var isPlayRequested = false
 
     init(url: URL, capturer: OngoingCallVideoCapturer, onFinished: @escaping () -> Void) {
         self.url = url
@@ -33,7 +34,7 @@ final class PiconVideoFeeder {
 
     func start(isPlaying: Bool) {
         if isPlaying {
-            self.playSignal.signal()
+            self.play()
         }
         self.queue.async {
             self.run()
@@ -41,7 +42,13 @@ final class PiconVideoFeeder {
     }
 
     func play() {
-        self.playSignal.signal()
+        self.lock.lock()
+        let wasPlaying = self.isPlayRequested
+        self.isPlayRequested = true
+        self.lock.unlock()
+        if !wasPlaying {
+            self.playSignal.signal()
+        }
     }
 
     func stop() {
@@ -53,6 +60,10 @@ final class PiconVideoFeeder {
 
     func isFeeding(_ capturer: OngoingCallVideoCapturer) -> Bool {
         return self.capturer === capturer && !self.isStoppedValue
+    }
+
+    var isAlive: Bool {
+        return self.capturer != nil && !self.isStoppedValue
     }
 
     private var isStoppedValue: Bool {

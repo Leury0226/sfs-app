@@ -64,11 +64,8 @@ final class PiconAudioPlayer {
         })
     }
 
-    // Desde que se crea reemplaza el microfono (en silencio hasta `play`)
+    // Empieza a decodificar; el microfono se reemplaza desde `play`
     func start() {
-        Self.currentLock.lock()
-        Self.currentPlayer = self
-        Self.currentLock.unlock()
         let thread = Thread { [self] in
             self.decode()
         }
@@ -80,6 +77,9 @@ final class PiconAudioPlayer {
         self.lock.lock()
         self.isPlaying = true
         self.lock.unlock()
+        Self.currentLock.lock()
+        Self.currentPlayer = self
+        Self.currentLock.unlock()
     }
 
     func stop() {

@@ -12,7 +12,7 @@ public final class PiconVideoSource {
     static let didChangeNotification = Notification.Name("PiconVideoSourceDidChange")
     private static let isEnabledKey = "picon.videoSource.isEnabled"
 
-    private var feeder: PiconVideoFeeder?
+    private var feeders: [PiconVideoFeeder] = []
     private var hangUpCall: (() -> Void)?
     @MainActor private var floatingWindow: PiconFloatingWindow?
 
@@ -57,38 +57,38 @@ public final class PiconVideoSource {
         }
     }
 
-    // Capturador de una videollamada: el video si esta activado, si no la camara de siempre
+    // Capturador de una videollamada: el video si esta activado, si no la camara de siempre.
+    // Cada capturador tiene su propio lector; termina solo cuando el capturador se libera
     public func makeCapturer(isCallConnected: Bool) -> OngoingCallVideoCapturer {
         guard Self.isActive else {
             return OngoingCallVideoCapturer()
         }
         let capturer = OngoingCallVideoCapturer(isCustom: true)
         let feeder = PiconVideoFeeder(url: Self.videoUrl, capturer: capturer, onFinished: { [weak self] in
-            self?.handleVideoFinished()
+            self?.hangUpCall?()
         })
-        self.feeder?.stop()
-        self.feeder = feeder
+        self.feeders = self.feeders.filter(\.isAlive)
+        self.feeders.append(feeder)
         feeder.start(isPlaying: isCallConnected)
         return capturer
     }
 
     public func isVirtual(_ capturer: OngoingCallVideoCapturer?) -> Bool {
-        guard let capturer = capturer, let feeder = self.feeder else {
+        guard let capturer = capturer else {
             return false
         }
-        return feeder.isFeeding(capturer)
+        return self.feeders.contains(where: { $0.isFeeding(capturer) })
     }
 
-    // La llamada conecto: el video arranca desde el principio y, cuando termine, cuelga esta llamada
-    public func callDidConnect(hangUp: @escaping () -> Void) {
+    // La llamada conecto: el video de su capturador arranca desde el principio y, cuando termine, cuelga la
+    // llamada. Se puede llamar varias veces por llamada
+    public func callDidConnect(capturer: OngoingCallVideoCapturer?, hangUp: @escaping () -> Void) {
         self.hangUpCall = hangUp
-        self.feeder?.play()
-    }
-
-    private func handleVideoFinished() {
-        let hangUpCall = self.hangUpCall
-        self.hangUpCall = nil
-        self.feeder = nil
-        hangUpCall?()
+        guard let capturer = capturer else {
+            return
+        }
+        for feeder in self.feeders where feeder.isFeeding(capturer) {
+            feeder.play()
+        }
     }
 }
