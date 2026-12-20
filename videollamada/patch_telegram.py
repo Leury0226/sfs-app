@@ -218,3 +218,60 @@ patch(WEBRTC,
                     capturedSamples,
 ''',
       count=2)
+
+# 7. Lives y chats de video de grupos y canales: el mismo video en lugar de la camara
+VIDEO_CHAT = 'submodules/TelegramCallsUI/Sources/VideoChatScreen.swift'
+patch(VIDEO_CHAT,
+      'import AlertComponent\n',
+      'import AlertComponent\nimport PiconVideoSource\n')
+# La vista previa muestra el primer cuadro; al compartir arranca el video y, cuando termina, deja de compartirlo
+patch(VIDEO_CHAT,
+      '''                    var isFrontCamera = true
+                    let videoCapturer = OngoingCallVideoCapturer()
+''',
+      '''                    var isFrontCamera = true
+                    let videoCapturer = PiconVideoSource.shared.makeCapturer(isCallConnected: false)
+''')
+patch(VIDEO_CHAT,
+      '''                            currentCall.requestVideo(capturer: videoCapturer, useFrontCamera: isFrontCamera)
+                        }, switchCamera: {
+                            Queue.mainQueue().after(0.1) {
+''',
+      '''                            currentCall.requestVideo(capturer: videoCapturer, useFrontCamera: isFrontCamera)
+                            PiconVideoSource.shared.callDidConnect(capturer: videoCapturer, hangUp: { [weak self] in
+                                self?.currentCall?.disableVideo()
+                            })
+                        }, switchCamera: {
+                            if PiconVideoSource.shared.isVirtual(videoCapturer) {
+                                return
+                            }
+                            Queue.mainQueue().after(0.1) {
+''')
+
+GROUP_CALL = 'submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift'
+patch(GROUP_CALL,
+      'import LiquidGlassShapes\n',
+      'import LiquidGlassShapes\nimport PiconVideoSource\n')
+# Ya dentro del live: el video arranca de una vez
+patch(GROUP_CALL,
+      '''        if self.videoCapturer == nil {
+            let videoCapturer = OngoingCallVideoCapturer()
+            self.videoCapturer = videoCapturer
+        }
+''',
+      '''        if self.videoCapturer == nil {
+            let videoCapturer = PiconVideoSource.shared.makeCapturer(isCallConnected: true)
+            self.videoCapturer = videoCapturer
+        }
+''',
+      count=2)
+patch(GROUP_CALL,
+      '''    public func switchVideoCamera() {
+        self.useFrontCamera = !self.useFrontCamera
+''',
+      '''    public func switchVideoCamera() {
+        if PiconVideoSource.shared.isVirtual(self.videoCapturer) {
+            return
+        }
+        self.useFrontCamera = !self.useFrontCamera
+''')

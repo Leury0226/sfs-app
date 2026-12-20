@@ -1,5 +1,11 @@
 # CHANGELOG - Picon para iPhone
 
+## v0.4.0 - 2026-12-20
+- Lives y chats de video de grupos y canales: con el video activado, al compartir "camara" se manda el video y
+  su audio (`VideoChatScreen`, `PresentationGroupCall`). La vista previa muestra el primer cuadro; arranca al
+  compartir y, cuando termina, deja de compartir el video (no cierra el live).
+- En el live, con el video activo, voltear camara no hace nada.
+
 ## v0.3.1 - 2026-12-20
 - Arreglo: el video se quedaba en el primer cuadro (pausado) en la llamada. Ahora cada capturador tiene su
   propio lector y arranca con el capturador que usa la llamada, al conectar y tambien cuando la pantalla de la
