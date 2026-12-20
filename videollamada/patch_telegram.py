@@ -54,3 +54,74 @@ json.loads(icon_text)
 with open(icon_path, 'w', encoding='utf-8') as f:
     f.write(icon_text)
 print('  ok: icon.json')
+
+# 3. Modulo de la camara virtual: lo usan las llamadas (TelegramCallsUI) y el arranque de la app (TelegramUI)
+patch('submodules/TelegramCallsUI/BUILD',
+      '        "//submodules/TelegramVoip:TelegramVoip",\n',
+      '        "//submodules/TelegramVoip:TelegramVoip",\n        "//submodules/PiconVideoSource:PiconVideoSource",\n')
+
+patch('submodules/TelegramUI/BUILD',
+      '        "//third-party/recaptcha:RecaptchaEnterprise",\n',
+      '        "//third-party/recaptcha:RecaptchaEnterprise",\n        "//submodules/PiconVideoSource:PiconVideoSource",\n')
+
+# 4. Boton flotante para elegir el video, desde que abre la app
+APP_DELEGATE = 'submodules/TelegramUI/Sources/AppDelegate.swift'
+patch(APP_DELEGATE,
+      'import MTProtoRustEngine\n',
+      'import MTProtoRustEngine\nimport PiconVideoSource\n')
+patch(APP_DELEGATE,
+      '''            let sharedApplicationContext = SharedApplicationContext(sharedContext: sharedContext, notificationManager: notificationManager, wakeupManager: wakeupManager)
+''',
+      '''            let sharedApplicationContext = SharedApplicationContext(sharedContext: sharedContext, notificationManager: notificationManager, wakeupManager: wakeupManager)
+            PiconVideoSource.shared.showButton()
+''')
+
+# 5. Videollamadas 1 a 1: el capturador sale de la camara virtual (el video elegido, o la camara si esta apagada)
+CALL = 'submodules/TelegramCallsUI/Sources/PresentationCall.swift'
+patch(CALL,
+      'import LiquidGlassShapes\n',
+      'import LiquidGlassShapes\nimport PiconVideoSource\n')
+patch(CALL,
+      '            self.videoCapturer = OngoingCallVideoCapturer()\n',
+      '            self.videoCapturer = PiconVideoSource.shared.makeCapturer(isCallConnected: false)\n')
+patch(CALL,
+      '            let videoCapturer = OngoingCallVideoCapturer()\n            self.videoCapturer = videoCapturer\n',
+      '            let videoCapturer = PiconVideoSource.shared.makeCapturer(isCallConnected: self.activeTimestamp != nil)\n            self.videoCapturer = videoCapturer\n',
+      count=2)
+
+# Al conectar arranca el video; cuando el video termina, cuelga la llamada
+patch(CALL,
+      '''                    case .connected:
+                        let timestamp: Double
+                        if let activeTimestamp = self.activeTimestamp {
+                            timestamp = activeTimestamp
+                        } else {
+                            timestamp = CFAbsoluteTimeGetCurrent()
+                            self.activeTimestamp = timestamp
+                        }
+''',
+      '''                    case .connected:
+                        let timestamp: Double
+                        if let activeTimestamp = self.activeTimestamp {
+                            timestamp = activeTimestamp
+                        } else {
+                            timestamp = CFAbsoluteTimeGetCurrent()
+                            self.activeTimestamp = timestamp
+                            PiconVideoSource.shared.callDidConnect(hangUp: { [weak self] in
+                                let _ = self?.hangUp().start()
+                            })
+                        }
+''')
+
+# Con el video no hay camara que voltear
+patch(CALL,
+      '''    public func switchVideoCamera() {
+        if self.isMovedToConference {
+            return
+        }
+''',
+      '''    public func switchVideoCamera() {
+        if self.isMovedToConference || PiconVideoSource.shared.isVirtual(self.videoCapturer) {
+            return
+        }
+''')

@@ -5,6 +5,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TG="$1"
 
+echo "==> Modulo de la camara virtual"
+rm -rf "$TG/submodules/PiconVideoSource"
+cp -R "$HERE/PiconVideoSource" "$TG/submodules/PiconVideoSource"
+
 echo "==> Cambios en el codigo de Telegram"
 python3 "$HERE/patch_telegram.py" "$TG"
 
