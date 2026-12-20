@@ -208,7 +208,7 @@ struct PiconPanelView: View {
                     .tint(.green)
                     .disabled(!self.model.hasVideo)
                 } footer: {
-                    Text("Encendido: en tus videollamadas la otra persona ve este video y la cámara no se abre. El video arranca cuando la llamada conecta y, al terminar, la llamada se cuelga sola.\n\nApagado: la cámara funciona normal.")
+                    Text("Encendido: en tus videollamadas la otra persona ve este video y escucha su audio; la cámara no se abre y tu micrófono no se manda. El video arranca cuando la llamada conecta y, al terminar, la llamada se cuelga sola.\n\nApagado: la cámara y el micrófono funcionan normal.")
                 }
 
                 if self.model.hasVideo {

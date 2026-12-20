@@ -9,6 +9,7 @@ swift_library(
     ]),
     deps = [
         "//submodules/TelegramVoip:TelegramVoip",
+        "//submodules/TgVoipWebrtc:TgVoipWebrtc",
     ],
     visibility = [
         "//visibility:public",

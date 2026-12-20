@@ -1,5 +1,12 @@
 # CHANGELOG - Picon para iPhone
 
+## v0.3.0 - 2026-12-20
+- Audio del video en la llamada (`PiconAudioPlayer`): se decodifica a 48 kHz y va en lugar del microfono
+  (enganche en `WrappedAudioDeviceModuleIOS::RecordedDataIsAvailable` de TgVoipWebrtc). No suena por la bocina.
+- Sincronizacion: el audio entregado a la llamada es el reloj; cada cuadro sale cuando el audio llega a su
+  tiempo. Videos sin audio siguen a velocidad real.
+- La llamada se cuelga cuando terminan la imagen y el audio.
+
 ## v0.2.0 - 2026-12-19
 - Camara virtual, solo imagen (`PiconVideoSource`): boton flotante para elegir un video de Fotos o Archivos y
   activarlo. En las videollamadas 1 a 1 la otra persona ve ese video y la camara no se abre (capturador

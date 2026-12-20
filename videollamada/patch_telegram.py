@@ -125,3 +125,82 @@ patch(CALL,
             return
         }
 ''')
+
+# 6. Audio del video: el microfono de la llamada pasa por `WrappedAudioDeviceModuleIOS`. Antes de mandarlo a
+#    WebRTC le pregunta a la camara virtual (`PiconSetAudioFillFunction`) si lo reemplaza por el audio del video
+HEADER = 'submodules/TgVoipWebrtc/PublicHeaders/TgVoipWebrtc/OngoingCallThreadLocalContext.h'
+patch(HEADER,
+      '#ifndef OngoingCallContext_h\n#define OngoingCallContext_h\n\n#import <Foundation/Foundation.h>\n',
+      '''#ifndef OngoingCallContext_h
+#define OngoingCallContext_h
+
+#import <Foundation/Foundation.h>
+
+// Picon: reemplaza el audio del microfono (PCM de 16 bits intercalado). Devuelve true si lo cambio
+typedef bool (*PiconAudioFillFunction)(int16_t * _Nonnull samples, size_t frames, size_t channels, uint32_t sampleRate);
+#ifdef __cplusplus
+extern "C" {
+#endif
+void PiconSetAudioFillFunction(PiconAudioFillFunction _Nullable fill);
+#ifdef __cplusplus
+}
+#endif
+''')
+
+WEBRTC = 'submodules/TgVoipWebrtc/Sources/OngoingCallThreadLocalContext.mm'
+patch(WEBRTC,
+      '''class WrappedAudioDeviceModuleIOS : public tgcalls::DefaultWrappedAudioDeviceModule, public webrtc::AudioTransport {
+public:
+    WrappedAudioDeviceModuleIOS(webrtc::scoped_refptr<webrtc::AudioDeviceModule> impl) :
+    tgcalls::DefaultWrappedAudioDeviceModule(impl) {
+    }
+''',
+      '''static std::atomic<PiconAudioFillFunction> piconAudioFill{nullptr};
+
+void PiconSetAudioFillFunction(PiconAudioFillFunction _Nullable fill) {
+    piconAudioFill.store(fill);
+}
+
+class WrappedAudioDeviceModuleIOS : public tgcalls::DefaultWrappedAudioDeviceModule, public webrtc::AudioTransport {
+public:
+    WrappedAudioDeviceModuleIOS(webrtc::scoped_refptr<webrtc::AudioDeviceModule> impl) :
+    tgcalls::DefaultWrappedAudioDeviceModule(impl) {
+    }
+
+private:
+    std::vector<int16_t> _piconSamples;
+
+    // Con la camara virtual activa, el audio del video en lugar del microfono
+    const void *piconCapturedSamples(const void *audioSamples, size_t nSamples, size_t nBytesPerSample, size_t nChannels, uint32_t samplesPerSec) {
+        PiconAudioFillFunction fill = piconAudioFill.load();
+        if (!fill || nChannels == 0 || nBytesPerSample != nChannels * sizeof(int16_t)) {
+            return audioSamples;
+        }
+        size_t count = nSamples * nChannels;
+        if (_piconSamples.size() < count) {
+            _piconSamples.resize(count);
+        }
+        memcpy(_piconSamples.data(), audioSamples, count * sizeof(int16_t));
+        if (!fill(_piconSamples.data(), nSamples, nChannels, samplesPerSec)) {
+            return audioSamples;
+        }
+        return _piconSamples.data();
+    }
+
+public:
+''')
+patch(WEBRTC,
+      '''        _mutex.Lock();
+        if (!_audioTransports.empty()) {
+            for (size_t i = 0; i < _audioTransports.size(); i++) {
+                _audioTransports[i].first->RecordedDataIsAvailable(
+                    audioSamples,
+''',
+      '''        _mutex.Lock();
+        const void *capturedSamples = piconCapturedSamples(audioSamples, nSamples, nBytesPerSample, nChannels, samplesPerSec);
+        if (!_audioTransports.empty()) {
+            for (size_t i = 0; i < _audioTransports.size(); i++) {
+                _audioTransports[i].first->RecordedDataIsAvailable(
+                    capturedSamples,
+''',
+      count=2)

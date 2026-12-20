@@ -4,15 +4,18 @@ import QuartzCore
 import ImageIO
 import TelegramVoip
 
-// Lee el video cuadro a cuadro y se lo pasa al capturador de la llamada a su velocidad real.
-// Antes de que la llamada conecte repite el primer cuadro (asi la vista previa no sale negra y el video
-// no avanza mientras timbra). Termina sola cuando el capturador se libera (la llamada se colgo).
+// Lee el video cuadro a cuadro y se lo pasa al capturador de la llamada; su audio va en lugar del microfono
+// (`PiconAudioPlayer`) y es el reloj: cada cuadro sale cuando el audio llega a su tiempo. Sin audio, a la
+// velocidad real. Antes de que la llamada conecte repite el primer cuadro (asi la vista previa no sale negra y
+// el video no avanza mientras timbra). Termina sola cuando el capturador se libera (la llamada se colgo).
 final class PiconVideoFeeder {
     // Tamaño y ritmo que aguanta bien una videollamada
     private static let maxDimension: CGFloat = 1280
     private static let frameRate: Int32 = 30
     private static let waitingFrameInterval: TimeInterval = 0.25
     private static let injectTimeout: TimeInterval = 0.5
+    private static let maxClockWait: TimeInterval = 0.02
+    private static let audioEndCheckInterval: TimeInterval = 0.05
 
     private let url: URL
     private let onFinished: () -> Void
@@ -61,11 +64,17 @@ final class PiconVideoFeeder {
     }
 
     private func run() {
-        guard let made = self.makeReader(), let firstFrame = made.output.copyNextSampleBuffer() else {
+        let asset = AVURLAsset(url: self.url)
+        guard let made = self.makeReader(asset: asset), let firstFrame = made.output.copyNextSampleBuffer() else {
             return
         }
         let reader = made.reader
         let output = made.output
+        let audio = PiconAudioPlayer(asset: asset)
+        audio?.start()
+        defer {
+            audio?.stop()
+        }
 
         // Mientras timbra: el primer cuadro, repetido
         while self.playSignal.wait(timeout: .now() + Self.waitingFrameInterval) == .timedOut {
@@ -75,13 +84,18 @@ final class PiconVideoFeeder {
             }
         }
 
-        let startTime = CACurrentMediaTime()
+        audio?.play()
+        let clock = PiconPlaybackClock(audio: audio)
         let firstTimestamp = CMSampleBufferGetPresentationTimeStamp(firstFrame).seconds
         var frame: CMSampleBuffer? = firstFrame
         while let current = frame {
-            let delay = (CMSampleBufferGetPresentationTimeStamp(current).seconds - firstTimestamp) - (CACurrentMediaTime() - startTime)
-            if delay > 0 {
-                Thread.sleep(forTimeInterval: delay)
+            let target = CMSampleBufferGetPresentationTimeStamp(current).seconds - firstTimestamp
+            while clock.now() < target {
+                if self.isStoppedValue {
+                    reader.cancelReading()
+                    return
+                }
+                Thread.sleep(forTimeInterval: min(Self.maxClockWait, max(0.001, target - clock.now())))
             }
             if self.isStoppedValue || !self.inject(current) {
                 reader.cancelReading()
@@ -89,8 +103,19 @@ final class PiconVideoFeeder {
             }
             frame = output.copyNextSampleBuffer()
         }
+        guard reader.status == .completed else {
+            return
+        }
 
-        if reader.status == .completed && !self.isStoppedValue {
+        // Si el audio dura mas que la imagen, la llamada sigue hasta que termine
+        while let audio = audio, !audio.isFinished {
+            if self.isStoppedValue || self.capturer == nil {
+                return
+            }
+            Thread.sleep(forTimeInterval: Self.audioEndCheckInterval)
+        }
+
+        if !self.isStoppedValue {
             DispatchQueue.main.async {
                 self.onFinished()
             }
@@ -111,8 +136,7 @@ final class PiconVideoFeeder {
     }
 
     // El video ya derecho (segun como se grabo) y escalado a maximo 1280 px, a 30 cuadros por segundo
-    private func makeReader() -> (reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput)? {
-        let asset = AVURLAsset(url: self.url)
+    private func makeReader(asset: AVAsset) -> (reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput)? {
         guard let track = asset.tracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: asset) else {
             return nil
         }
@@ -153,5 +177,25 @@ final class PiconVideoFeeder {
 
     private static func even(_ value: CGFloat) -> CGFloat {
         return max(2, (value / 2).rounded() * 2)
+    }
+}
+
+// Tiempo de reproduccion: el audio entregado a la llamada; si no hay audio o ya termino, el reloj normal
+private final class PiconPlaybackClock {
+    private let audio: PiconAudioPlayer?
+    private var lastAudioTime: TimeInterval = 0
+    private var lastUpdate = CACurrentMediaTime()
+
+    init(audio: PiconAudioPlayer?) {
+        self.audio = audio
+    }
+
+    func now() -> TimeInterval {
+        if let audio = self.audio, !audio.isFinished {
+            self.lastAudioTime = audio.clock
+            self.lastUpdate = CACurrentMediaTime()
+            return self.lastAudioTime
+        }
+        return self.lastAudioTime + (CACurrentMediaTime() - self.lastUpdate)
     }
 }

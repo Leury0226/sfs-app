@@ -3,7 +3,8 @@ import UIKit
 import TelegramVoip
 
 // Punto de entrada de la camara virtual. Telegram (`PresentationCall`) le pide el capturador de video de cada
-// videollamada: con un video elegido y activado, recibe uno que manda ese video y la camara no se abre.
+// videollamada: con un video elegido y activado, recibe uno que manda ese video (y su audio en lugar del
+// microfono) y la camara no se abre.
 // Todo se llama desde el hilo principal.
 public final class PiconVideoSource {
     public static let shared = PiconVideoSource()
@@ -16,6 +17,7 @@ public final class PiconVideoSource {
     @MainActor private var floatingWindow: PiconFloatingWindow?
 
     private init() {
+        PiconAudioPlayer.installCallHook()
     }
 
     // Copia propia del video elegido (la de Fotos o Archivos es temporal)
