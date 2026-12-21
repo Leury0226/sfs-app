@@ -1,5 +1,10 @@
 # CHANGELOG - Picon para iPhone
 
+## v0.5.0 - 2026-12-20
+- Vista previa en tu iPhone (`PiconPreview`): mientras se manda el video, un cuadrito flotante lo muestra al
+  mismo ritmo que lo ve la otra persona, con el tiempo que le queda. Se puede mover y se quita solo al terminar
+  el video o colgar. Funciona en videollamadas y lives.
+
 ## v0.4.0 - 2026-12-20
 - Lives y chats de video de grupos y canales: con el video activado, al compartir "camara" se manda el video y
   su audio (`VideoChatScreen`, `PresentationGroupCall`). La vista previa muestra el primer cuadro; arranca al

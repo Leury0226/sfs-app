@@ -96,6 +96,10 @@ final class PiconVideoFeeder {
         }
 
         audio?.play()
+        PiconPreview.show(duration: asset.duration.seconds)
+        defer {
+            PiconPreview.hide()
+        }
         let clock = PiconPlaybackClock(audio: audio)
         let firstTimestamp = CMSampleBufferGetPresentationTimeStamp(firstFrame).seconds
         var frame: CMSampleBuffer? = firstFrame
@@ -112,6 +116,7 @@ final class PiconVideoFeeder {
                 reader.cancelReading()
                 return
             }
+            PiconPreview.display(current, time: target)
             frame = output.copyNextSampleBuffer()
         }
         guard reader.status == .completed else {
