@@ -3,7 +3,7 @@ import AVFoundation
 import TgVoipWebrtc
 
 // Audio del video para la llamada: lo decodifica a PCM (48 kHz, mono, 16 bits) y se lo entrega al microfono de
-// la llamada en lugar de la voz. No suena por la bocina del iPhone. Las muestras ya entregadas son el reloj
+// la llamada en lugar de la voz (o mezclado con ella, segun `PiconSettings`). No suena por la bocina del iPhone. Las muestras ya entregadas son el reloj
 // del video: cada cuadro sale cuando el audio llega a su tiempo.
 final class PiconAudioPlayer {
     static let sampleRate = 48000
@@ -26,10 +26,11 @@ final class PiconAudioPlayer {
     private var isPlaying = false
     private var isStopped = false
 
-    init?(asset: AVAsset) {
+    init?(asset: AVAsset, startOffset: TimeInterval) {
         guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else {
             return nil
         }
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: startOffset, preferredTimescale: 600), duration: .positiveInfinity)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: Self.sampleRate,
@@ -172,22 +173,29 @@ final class PiconAudioPlayer {
         }
     }
 
-    // Hilo de audio de la llamada: llena `frames` cuadros con el audio del video (silencio si aun no arranca).
+    // Hilo de audio de la llamada: `samples` trae el microfono y sale con el audio del video (con su volumen),
+    // mas el microfono si esta mezclado. En pausa no avanza: solo el microfono mezclado, o silencio.
     // Si la llamada pide otra frecuencia, se interpola desde 48 kHz
     private func fill(samples: UnsafeMutablePointer<Int16>, frames: Int, channels: Int, sampleRate: UInt32) {
+        let settings = PiconSettings.shared.values
+        let isPaused = PiconSettings.shared.isPaused
+        let microphoneGain: Double = settings.isMicrophoneMixed ? 1 : 0
+
         self.lock.lock()
         defer {
             self.lock.unlock()
         }
-        guard self.isPlaying, !self.isStopped, sampleRate > 0 else {
-            samples.update(repeating: 0, count: frames * channels)
+        guard self.isPlaying, !self.isStopped, !isPaused, sampleRate > 0 else {
+            for i in 0 ..< frames * channels {
+                samples[i] = Int16(clamping: Int((Double(samples[i]) * microphoneGain).rounded()))
+            }
             return
         }
 
         let ratio = Double(Self.sampleRate) / Double(sampleRate)
         let sourceCount = min(self.availableCount, Int((Double(frames) * ratio).rounded()))
         for frame in 0 ..< frames {
-            var value: Int16 = 0
+            var video: Double = 0
             if sourceCount > 0 {
                 let position = Double(frame) * ratio
                 let index = min(Int(position), sourceCount - 1)
@@ -195,10 +203,11 @@ final class PiconAudioPlayer {
                 let fraction = position - Double(index)
                 let first = Double(self.buffer[(self.readIndex + index) % Self.bufferCapacity])
                 let second = Double(self.buffer[(self.readIndex + nextIndex) % Self.bufferCapacity])
-                value = Int16(clamping: Int((first + (second - first) * fraction).rounded()))
+                video = (first + (second - first) * fraction) * settings.videoVolume
             }
             for channel in 0 ..< channels {
-                samples[frame * channels + channel] = value
+                let index = frame * channels + channel
+                samples[index] = Int16(clamping: Int((video + Double(samples[index]) * microphoneGain).rounded()))
             }
         }
         self.readIndex = (self.readIndex + sourceCount) % Self.bufferCapacity

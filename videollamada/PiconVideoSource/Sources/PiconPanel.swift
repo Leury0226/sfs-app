@@ -59,9 +59,43 @@ final class PiconPanelModel: ObservableObject {
     @Published private(set) var durationText: String?
     @Published private(set) var isImporting = false
     @Published var errorText: String?
+    @Published private(set) var settings = PiconSettings.shared.values
+    @Published private(set) var isPaused = PiconSettings.shared.isPaused
+    @Published private(set) var playback: PiconPlayback.Status?
+    private(set) var duration: TimeInterval = 0
+
+    private var timer: Timer?
 
     init() {
         self.reload()
+        // Mientras el panel esta abierto, por donde va el video que esta sonando
+        self.timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshPlayback()
+            }
+        }
+        self.refreshPlayback()
+    }
+
+    deinit {
+        self.timer?.invalidate()
+    }
+
+    func updateSettings(_ update: (inout PiconSettings.Values) -> Void) {
+        var values = PiconSettings.shared.values
+        update(&values)
+        PiconSettings.shared.values = values
+        self.settings = values
+    }
+
+    func togglePause() {
+        PiconSettings.shared.isPaused = !PiconSettings.shared.isPaused
+        self.refreshPlayback()
+    }
+
+    private func refreshPlayback() {
+        self.playback = PiconPlayback.current
+        self.isPaused = PiconSettings.shared.isPaused
     }
 
     func setEnabled(_ isEnabled: Bool) {
@@ -114,8 +148,8 @@ final class PiconPanelModel: ObservableObject {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         self.thumbnail = (try? generator.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
-        let seconds = Int(asset.duration.seconds.rounded())
-        self.durationText = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        self.duration = asset.duration.seconds
+        self.durationText = PiconPanelView.formatTime(self.duration)
     }
 
     nonisolated private static func replaceVideo(with source: URL) throws {
@@ -200,7 +234,7 @@ struct PiconPanelView: View {
                 }
 
                 Section {
-                    Toggle("Usar este video en las videollamadas", isOn: Binding(get: {
+                    Toggle("Usar este video en llamadas y lives", isOn: Binding(get: {
                         self.model.isEnabled && self.model.hasVideo
                     }, set: { isEnabled in
                         self.model.setEnabled(isEnabled)
@@ -208,10 +242,93 @@ struct PiconPanelView: View {
                     .tint(.green)
                     .disabled(!self.model.hasVideo)
                 } footer: {
-                    Text("Encendido: en tus videollamadas la otra persona ve este video y escucha su audio; la cámara no se abre y tu micrófono no se manda. El video arranca cuando la llamada conecta y, al terminar, la llamada se cuelga sola.\n\nApagado: la cámara y el micrófono funcionan normal.")
+                    Text("Encendido: en tus videollamadas y lives la otra persona ve este video y escucha su audio; la cámara no se abre. El video arranca cuando la llamada conecta (en el live, al compartir video). En la llamada ves el video en el cuadrito y lo puedes poner grande tocándolo, como con la cámara.\n\nApagado: la cámara y el micrófono funcionan normal.")
+                }
+
+                if let playback = self.model.playback {
+                    Section {
+                        HStack {
+                            Text(self.model.isPaused ? "En pausa" : "Sonando")
+                            Spacer()
+                            Text("\(Self.formatTime(playback.time)) / \(Self.formatTime(playback.duration))")
+                                .monospacedDigit()
+                                .foregroundColor(.secondary)
+                        }
+                        ProgressView(value: min(1, playback.time / max(playback.duration, 1)))
+                        Button {
+                            self.model.togglePause()
+                        } label: {
+                            Label(self.model.isPaused ? "Seguir" : "Pausar", systemImage: self.model.isPaused ? "play.fill" : "pause.fill")
+                        }
+                    } header: {
+                        Text("En la llamada")
+                    } footer: {
+                        Text("En pausa la otra persona ve la imagen quieta y no oye el video.")
+                    }
                 }
 
                 if self.model.hasVideo {
+                    Section {
+                        Picker("Al terminar", selection: Binding(get: {
+                            self.model.settings.endAction
+                        }, set: { endAction in
+                            self.model.updateSettings { $0.endAction = endAction }
+                        })) {
+                            Text("Colgar").tag(PiconSettings.EndAction.hangUp)
+                            Text("Repetir").tag(PiconSettings.EndAction.loop)
+                        }
+                        .pickerStyle(.segmented)
+                    } header: {
+                        Text("Al terminar el video")
+                    } footer: {
+                        Text("Colgar: termina la videollamada o finaliza el live. Repetir: el video vuelve a empezar hasta que cuelgues.")
+                    }
+
+                    Section {
+                        Stepper(value: Binding(get: {
+                            self.model.settings.startOffset
+                        }, set: { startOffset in
+                            self.model.updateSettings { $0.startOffset = startOffset }
+                        }), in: 0 ... max(0, self.model.duration - 1), step: 1) {
+                            HStack {
+                                Text("Empezar en")
+                                Spacer()
+                                Text(Self.formatTime(self.model.settings.startOffset))
+                                    .monospacedDigit()
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    } footer: {
+                        Text("El video arranca desde ese segundo (también al repetir).")
+                    }
+
+                    Section {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Volumen del video")
+                                Spacer()
+                                Text("\(Int((self.model.settings.videoVolume * 100).rounded())) %")
+                                    .monospacedDigit()
+                                    .foregroundColor(.secondary)
+                            }
+                            Slider(value: Binding(get: {
+                                self.model.settings.videoVolume
+                            }, set: { videoVolume in
+                                self.model.updateSettings { $0.videoVolume = videoVolume }
+                            }), in: 0 ... PiconSettings.maxVideoVolume, step: 0.05)
+                        }
+                        Toggle("Mezclar mi micrófono", isOn: Binding(get: {
+                            self.model.settings.isMicrophoneMixed
+                        }, set: { isMicrophoneMixed in
+                            self.model.updateSettings { $0.isMicrophoneMixed = isMicrophoneMixed }
+                        }))
+                        .tint(.green)
+                    } header: {
+                        Text("Audio")
+                    } footer: {
+                        Text("Con el micrófono mezclado la otra persona te oye a ti y al video. Se puede cambiar en plena llamada.")
+                    }
+
                     Section {
                         Button(role: .destructive) {
                             self.model.removeVideo()
@@ -249,6 +366,13 @@ struct PiconPanelView: View {
             })
             .ignoresSafeArea()
         }
+    }
+}
+
+extension PiconPanelView {
+    static func formatTime(_ time: TimeInterval) -> String {
+        let seconds = max(0, Int(time.rounded(.down)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
 

@@ -1,9 +1,13 @@
 # CHANGELOG - Picon para iPhone
 
 ## v0.5.0 - 2026-12-20
-- Vista previa en tu iPhone (`PiconPreview`): mientras se manda el video, un cuadrito flotante lo muestra al
-  mismo ritmo que lo ve la otra persona, con el tiempo que le queda. Se puede mover y se quita solo al terminar
-  el video o colgar. Funciona en videollamadas y lives.
+- Vista propia del video en tu iPhone, en el cuadrito de la llamada; tocandolo se pone grande o chiquito como
+  con la camara. Arreglo en tgcalls: el capturador "custom" no le pasaba sus cuadros a la vista local
+  (`CustomExternalCapturer.setUncroppedSink`). Tambien en los lives.
+- Los lives se finalizan al terminar el video (si eres admin; si no, sales del live).
+- Ajustes nuevos en el panel (`PiconSettings`): al terminar colgar o repetir, empezar en un segundo, volumen del
+  video (0-200 %) y mezclar tu microfono. Volumen y microfono se pueden cambiar en plena llamada.
+- Durante la llamada el panel muestra por donde va el video, con pausar y seguir.
 
 ## v0.4.0 - 2026-12-20
 - Lives y chats de video de grupos y canales: con el video activado, al compartir "camara" se manda el video y

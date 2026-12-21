@@ -224,7 +224,7 @@ VIDEO_CHAT = 'submodules/TelegramCallsUI/Sources/VideoChatScreen.swift'
 patch(VIDEO_CHAT,
       'import AlertComponent\n',
       'import AlertComponent\nimport PiconVideoSource\n')
-# La vista previa muestra el primer cuadro; al compartir arranca el video y, cuando termina, deja de compartirlo
+# La vista previa muestra el primer cuadro; al compartir arranca el video y, cuando termina, finaliza el live
 patch(VIDEO_CHAT,
       '''                    var isFrontCamera = true
                     let videoCapturer = OngoingCallVideoCapturer()
@@ -239,7 +239,18 @@ patch(VIDEO_CHAT,
 ''',
       '''                            currentCall.requestVideo(capturer: videoCapturer, useFrontCamera: isFrontCamera)
                             PiconVideoSource.shared.callDidConnect(capturer: videoCapturer, hangUp: { [weak self] in
-                                self?.currentCall?.disableVideo()
+                                guard let self, let currentCall = self.currentCall else {
+                                    return
+                                }
+                                // Al terminar el video se finaliza el live (si se puede; si no, se sale)
+                                if case let .group(groupCall) = currentCall {
+                                    let _ = groupCall.leave(terminateIfPossible: true).startStandalone()
+                                    if let controller = self.environment?.controller() as? VideoChatScreenV2Impl {
+                                        controller.dismiss(closing: true, manual: false)
+                                    }
+                                } else {
+                                    currentCall.disableVideo()
+                                }
                             })
                         }, switchCamera: {
                             if PiconVideoSource.shared.isVirtual(videoCapturer) {
@@ -274,4 +285,65 @@ patch(GROUP_CALL,
             return
         }
         self.useFrontCamera = !self.useFrontCamera
+''')
+
+# 8. Vista previa propia: el capturador "custom" de tgcalls no le pasaba sus cuadros a la vista local, asi que
+#    en tu iPhone no se veia el video. Ahora los recibe (y Telegram deja cambiar grande/chiquito como con la camara)
+CUSTOM_CAPTURER_H = 'submodules/TgVoipWebrtc/tgcalls/tgcalls/platform/darwin/CustomExternalCapturer.h'
+patch(CUSTOM_CAPTURER_H,
+      '''- (instancetype)initWithSource:(webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface>)source;
+''',
+      '''- (instancetype)initWithSource:(webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface>)source;
+
+- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink;
+''')
+
+CUSTOM_CAPTURER = 'submodules/TgVoipWebrtc/tgcalls/tgcalls/platform/darwin/CustomExternalCapturer.mm'
+patch(CUSTOM_CAPTURER,
+      '''@interface CustomExternalCapturer () {
+    webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface> _source;
+}
+''',
+      '''@interface CustomExternalCapturer () {
+    webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface> _source;
+    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> _uncroppedSink;
+}
+''')
+patch(CUSTOM_CAPTURER,
+      '''- (void)dealloc {
+}
+''',
+      '''- (void)dealloc {
+    if (_uncroppedSink) {
+        _source->RemoveSink(_uncroppedSink.get());
+    }
+}
+
+- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
+    if (_uncroppedSink) {
+        _source->RemoveSink(_uncroppedSink.get());
+    }
+    _uncroppedSink = sink;
+    if (_uncroppedSink) {
+        _source->AddOrUpdateSink(_uncroppedSink.get(), rtc::VideoSinkWants());
+    }
+}
+''')
+
+CAPTURER_INTERFACE = 'submodules/TgVoipWebrtc/tgcalls/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm'
+patch(CAPTURER_INTERFACE,
+      '''- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
+#ifdef WEBRTC_IOS
+    if (_videoCameraCapturer) {
+        [_videoCameraCapturer setUncroppedSink:sink];
+    }
+''',
+      '''- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
+#ifdef WEBRTC_IOS
+    if (_videoCameraCapturer) {
+        [_videoCameraCapturer setUncroppedSink:sink];
+    }
+    if (_customExternalCapturer) {
+        [_customExternalCapturer setUncroppedSink:sink];
+    }
 ''')
